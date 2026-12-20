@@ -1299,7 +1299,19 @@ function buildArticleCard(it, on) {
 }
 
 // ══ library 视图:队列 + 消化仪式 + 状态分栏 ═══════════════════════════════════
+function articleActions(it) {
+  const acts = []
+  const add2 = (id, label, fn) => acts.push({ id, label, run: () => { guard(fn)() } })
+  if (it.status !== 'reading') add2('start', t('m_start'), () => updateStatus(it.path, 'reading'))
+  if (it.status !== 'done') add2('done', t('m_done'), () => updateStatus(it.path, 'done'))
+  if (it.status !== 'archived') add2('archive', t('m_archive'), () => updateStatus(it.path, 'archived'))
+  else add2('unarchive', t('m_unarchive'), () => updateStatus(it.path, 'inbox'))
+  add2('open-note', t('m_open_note'), () => { openNotePath(it.path) })
+  add2('remove', t('m_remove'), () => removeFromIndex(it.path))
+  return acts
+}
 function mountLibrary(el) {
+  let closeArticleMenu
   el.innerHTML = ''
   const style = document.createElement('style'); style.textContent = STYLE; el.appendChild(style)
   const root = document.createElement('div'); root.className = 'rf-root'
@@ -1416,15 +1428,25 @@ function mountLibrary(el) {
   }
   function itemMenu(it, x, y) {
     closeMenus()
-    const z = zoomFactor() // clientX/Y 是视口坐标,layer 内 offset 是未缩放局部 px
+    closeArticleMenu?.()
+    const actions = articleActions(it)
+    if (ctx.ui?.contextMenu) {
+      closeArticleMenu = ctx.ui.contextMenu(x, y, actions.map(action => ({
+        label: action.label, danger: action.id === 'remove',
+        run: () => {
+          if (items.some(row => row.path === it.path && row.status === it.status)) action.run()
+        },
+      })), { onClose: () => { closeArticleMenu = undefined } })
+      return
+    }
+    const z = zoomFactor()
     const box = document.createElement('div'); box.className = 'rf-menu'; box.style.left = Math.round(x / z) + 'px'; box.style.top = Math.round(y / z) + 'px'
-    const add2 = (txt, fn) => { const d = document.createElement('div'); d.textContent = txt; d.addEventListener('click', () => { closeMenus(); guard(fn)() }); box.appendChild(d) }
-    if (it.status !== 'reading') add2(t('m_start'), () => updateStatus(it.path, 'reading'))
-    if (it.status !== 'done') add2(t('m_done'), () => updateStatus(it.path, 'done'))
-    if (it.status !== 'archived') add2(t('m_archive'), () => updateStatus(it.path, 'archived'))
-    else add2(t('m_unarchive'), () => updateStatus(it.path, 'inbox'))
-    add2(t('m_open_note'), () => { openNotePath(it.path) })
-    add2(t('m_remove'), () => removeFromIndex(it.path))
+    for (const action of actions) {
+      const d = document.createElement('div')
+      d.textContent = action.label
+      d.addEventListener('click', () => { closeMenus(); action.run() })
+      box.appendChild(d)
+    }
     showMenu(box)
   }
   function render() {
@@ -1440,7 +1462,7 @@ function mountLibrary(el) {
   })
   paintChrome()
   ensureWorkFolder().then(refresh)
-  return () => { off(); offBus(); closeMenus() }
+  return () => { off(); offBus(); closeArticleMenu?.(); closeMenus() }
 }
 
 function openArticle(path) {
@@ -1851,15 +1873,7 @@ if (ctx.registerListSource) {
     itemMenu: (item) => {
       const it = idxCache.items.find((i) => i.path === item.key)
       if (!it) return []
-      const acts = []
-      const add2 = (id, label, fn) => acts.push({ id, label, run: () => { guard(fn)() } })
-      if (it.status !== 'reading') add2('start', t('m_start'), () => updateStatus(it.path, 'reading'))
-      if (it.status !== 'done') add2('done', t('m_done'), () => updateStatus(it.path, 'done'))
-      if (it.status !== 'archived') add2('archive', t('m_archive'), () => updateStatus(it.path, 'archived'))
-      else add2('unarchive', t('m_unarchive'), () => updateStatus(it.path, 'inbox'))
-      add2('open-note', t('m_open_note'), () => { openNotePath(it.path) })
-      add2('remove', t('m_remove'), () => removeFromIndex(it.path))
-      return acts
+      return articleActions(it)
     },
     subscribe: (cb) => { listSubs.add(cb); void listReload(); return () => listSubs.delete(cb) },
     open: (item) => openArticle(item.key),
